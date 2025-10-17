@@ -1,0 +1,181 @@
+﻿@{
+    ViewData["Title"] = "Royal Family Tree";
+}
+<h1>Royal Family Tree (House of Windsor)</h1>
+
+<div style="display:flex; gap:20px;">
+    <div style="flex:1;">
+        <h3>Family Tree</h3>
+        <div id="treeContainer">
+            Loading...
+        </div>
+
+        <div style="margin-top:10px;">
+            <button id="refreshBtn">Refresh Tree</button>
+            <button id="bfsBtn">Show BFS Order</button>
+            <button id="dfsBtn">Show DFS Order</button>
+        </div>
+
+        <div id="traversalResult" style="margin-top:10px;"></div>
+    </div>
+
+    <div style="width:360px;">
+        <h3>Add Child</h3>
+        <form id="addChildForm">
+            <label>Parent (select from tree first or enter exact name):</label><br />
+            <input type="text" id="parentName" placeholder="Parent name (or click a node)" /><br />
+            <input type="hidden" id="parentId" />
+            <label>Child name</label><br />
+            <input type="text" id="childName" required /><br />
+            <label>Date of Birth</label><br />
+            <input type="date" id="childDob" required /><br />
+            <label>Is Alive?</label>
+            <input type="checkbox" id="childIsAlive" checked /><br /><br />
+            <button type="submit">Add Child</button>
+        </form>
+
+        <h3>Search</h3>
+        <input type="text" id="searchName" placeholder="Enter name to search" />
+        <button id="searchBtn">Search</button>
+        <div id="searchResult" style="margin-top:10px;"></div>
+    </div>
+</div>
+
+<style>
+    ul.family-tree { list-style-type: none; padding-left: 20px; }
+    ul.family-tree li { margin:6px 0; cursor: pointer; }
+    ul.family-tree li > span.nodeLabel { padding:4px 6px; display:inline-block; border-radius:6px; }
+    ul.family-tree li.collapsed > ul { display:none; }
+</style>
+
+<script>
+    async function fetchTree() {
+        const res = await fetch('/api/api/tree');
+        const data = await res.json();
+        return data;
+    }
+
+    function makeNodeHtml(node) {
+        const li = document.createElement('li');
+        li.dataset.id = node.id;
+        li.innerHTML = `<span class="nodeLabel">${node.name} <small>(${node.dob})${node.isAlive ? "" : " [deceased]"}</small></span>`;
+        li.onclick = (e) => {
+            e.stopPropagation();
+            // select node
+            document.querySelectorAll('.selectedNode').forEach(n => n.classList.remove('selectedNode'));
+            li.querySelector('.nodeLabel').classList.add('selectedNode');
+            document.getElementById('parentId').value = node.id;
+            document.getElementById('parentName').value = node.name;
+        };
+
+        if (node.children && node.children.length) {
+            const ul = document.createElement('ul');
+            ul.className = 'family-tree';
+            node.children.forEach(child => {
+                ul.appendChild(makeNodeHtml(child));
+            });
+            li.appendChild(ul);
+
+            // toggle
+            const label = li.querySelector('.nodeLabel');
+            label.style.userSelect = "none";
+            label.style.cursor = "pointer";
+            label.onclick = (e) => {
+                e.stopPropagation();
+                li.classList.toggle('collapsed');
+                document.querySelectorAll('.selectedNode').forEach(n => n.classList.remove('selectedNode'));
+                label.classList.add('selectedNode');
+                document.getElementById('parentId').value = node.id;
+                document.getElementById('parentName').value = node.name;
+            };
+        }
+        return li;
+    }
+
+    async function renderTree() {
+        const container = document.getElementById('treeContainer');
+        container.innerHTML = '';
+        const data = await fetchTree();
+        const ul = document.createElement('ul');
+        ul.className = 'family-tree';
+        ul.appendChild(makeNodeHtml(data));
+        container.appendChild(ul);
+    }
+
+    document.getElementById('refreshBtn').addEventListener('click', () => renderTree());
+
+    document.getElementById('addChildForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const parentId = document.getElementById('parentId').value;
+        const parentName = document.getElementById('parentName').value;
+        const name = document.getElementById('childName').value;
+        const dob = document.getElementById('childDob').value;
+        const isAlive = document.getElementById('childIsAlive').checked;
+
+        // if parentId empty try to find by parentName using search endpoint
+        let pid = parentId;
+        if (!pid && parentName) {
+            const r = await fetch(`/api/api/search?name=${encodeURIComponent(parentName)}`);
+            if (r.ok) {
+                const j = await r.json();
+                pid = j.id;
+            }
+        }
+
+        if (!pid) {
+            alert("Please select a parent from tree or provide exact parent name.");
+            return;
+        }
+
+        const payload = {
+            parentId: pid,
+            name,
+            dateOfBirth: dob,
+            isAlive
+        };
+
+        const res = await fetch('/api/api/addChild', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+            alert("Child added successfully");
+            document.getElementById('childName').value = '';
+            renderTree();
+        } else {
+            const text = await res.text();
+            alert('Failed to add child: ' + text);
+        }
+    });
+
+    document.getElementById('searchBtn').addEventListener('click', async () => {
+        const name = document.getElementById('searchName').value;
+        if (!name) return;
+        const res = await fetch(`/api/api/search?name=${encodeURIComponent(name)}`);
+        const panel = document.getElementById('searchResult');
+        if (res.ok) {
+            const j = await res.json();
+            panel.innerHTML = `<b>Found:</b> ${j.name} (${j.dob}) ${j.isAlive ? '' : '[deceased]'} <br/>Succession position: ${j.successionPosition ?? 'N/A'}.`;
+        } else {
+            panel.innerHTML = "Not found.";
+        }
+    });
+
+    document.getElementById('bfsBtn').addEventListener('click', async () => {
+        const res = await fetch('/api/api/bfs');
+        const list = await res.json();
+        const out = list.map((x, i) => `${i+1}. ${x.name} (${x.dob}) ${x.isAlive ? '' : '[deceased]'}`).join('<br/>');
+        document.getElementById('traversalResult').innerHTML = `<b>BFS</b><br/>${out}`;
+    });
+
+    document.getElementById('dfsBtn').addEventListener('click', async () => {
+        const res = await fetch('/api/api/dfs');
+        const list = await res.json();
+        const out = list.map((x, i) => `${i+1}. ${x.name} (${x.dob}) ${x.isAlive ? '' : '[deceased]'}`).join('<br/>');
+        document.getElementById('traversalResult').innerHTML = `<b>DFS (preorder) - used for succession</b><br/>${out}`;
+    });
+
+    // initial render
+    renderTree();
+</script>
